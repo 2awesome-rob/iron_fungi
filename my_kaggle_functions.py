@@ -2353,7 +2353,21 @@ def get_ready_models(df: pd.DataFrame, features: list, target:str, base_models:d
     requires: numpy, pandas
     optional: optuna, plotly, scikit learn, lightgbm, xgboost, catboost
     """
-    def _every_nth(seq, n, start=0): return seq[start::n]
+    def _sample_features(seq: list, n: int, top_sample_pct: float = 0.75, bottom_sample_pct: float = 0.5): 
+        if not seq: return []
+        n = max(1, min(n, len(seq) - 1))
+        top_sample_pct = max(0.0, min(top_sample_pct, 1.0))
+        bottom_sample_pct = max(0.0, min(bottom_sample_pct, 1.0))        
+        
+        t = seq[:n]
+        b = seq[n:]
+
+        t_sample_size = math.ceil(len(t) * top_sample_pct)
+        b_sample_size = math.floor(len(b) * bottom_sample_pct)
+        return (
+            random.sample(t, t_sample_size) +
+            random.sample(b, b_sample_size)
+        )
 
     params = {}
     training_features = {}
@@ -2368,7 +2382,7 @@ def get_ready_models(df: pd.DataFrame, features: list, target:str, base_models:d
         if feature_subset == False:
             feats = features
         else:
-            feats = _every_nth(features, 2, start = i%2)
+            feats = _sample_features(features, 16)
 
         training_features[k] = feats
         if hyper_params is not None and k in hyper_params:
