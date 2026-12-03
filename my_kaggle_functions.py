@@ -1243,31 +1243,43 @@ def get_outliers(df: pd.DataFrame, target: str, deviations: int=5, verbose: bool
 
     """
     if 'target_mask' in df.columns:
-        mask = df.target_mask.eq(True)
-        df_train = df[mask]
+        df_train = df[df['target_mask']].copy()
     else: 
         print("Unable to separate training data; looking at all data")
-        return df, pd.DataFrame
+        df_train = df.copy()
+
+    population = df_train.shape[0]
     m = df_train[target].mean()
     s = df_train[target].std()
-    population = df_train.shape[0]
+    if pd.isna(s) or s == 0:
+        print("No Outliers, deviation is 0 or undefined")
+        return df_train.iloc[0:0]
+    z = ((df_train[target] - m) / s).abs()
+
     print("=" * 69)
     print(f"{population} samples with mean: {m:.4f} std: {s:.4f}")
     for i in range(1, deviations+1):
-        df_outlier = df_train[(df_train[target] > i*(m+s)) | (df_train[target] < i*(m-s))]
-        print(f"  - {population - df_outlier.shape[0]} ({100*(1-df_outlier.shape[0]/population):.2f}%) samples within {i} standard deviations of mean")
+        count = z.lt(i).sum()
+        print(f"  - {count:,} ({100*(count/population):.2f}%) samples within {i} standard deviations of mean")
+    df_outlier = df_train[z >= deviations]
+        
     print("=" * 69)
     print(f"{df_outlier.shape[0]} outliers identified beyond {deviations} standard deviations from {target} mean")
     if verbose:
         print(df_outlier.head().T)
     return df_outlier
 
-def tag_outliers_by_neighbors(df:pd.DataFrame, features: list, n_neighbors:int=5, drop: bool=False, name:str="lof")-> pd.DataFrame:
+def tag_outliers_by_neighbors(df:pd.DataFrame, 
+                                features: list,
+                                n_neighbors:int=5,
+                                drop: bool=False,
+                                name:str="lof",
+                                contamination:str='auto')-> pd.DataFrame:
     """
     Uses skl.neighbors model to identify outliers across given features
     returns df with new feature identifying outliers
     """
-    outliermodel = skl.neighbors.LocalOutlierFactor(n_neighbors=n_neighbors)
+    outliermodel = skl.neighbors.LocalOutlierFactor(n_neighbors=n_neighbors, contamination=contamination)
     df[f'outlier_{name}'] = outliermodel.fit_predict(df[features])
     df[f'outlier_{name}'] = df[f'outlier_{name}'].astype('category')
     outlier_count = df.query(f'outlier_{name} == -1').shape[0]
@@ -1281,7 +1293,7 @@ def tag_outliers_by_neighbors(df:pd.DataFrame, features: list, n_neighbors:int=5
             drop_mask = df[(df[f'outlier_{name}'] == -1) & (df.target_mask.eq(True))]
             df.drop(drop_mask.index, inplace=True)
             df.drop(f'outlier_{name}', inplace=True, axis=1)
-            print(f"Removed {drop_mask.sum()} outliers from training DataFrame.")
+            print(f"Removed {drop_mask.shape[0]} outliers from training DataFrame.")
         else: print("Unable to separate training data and drop outliers")
     return df
 
