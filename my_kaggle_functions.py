@@ -1252,6 +1252,122 @@ def denoise_categoricals(df: pd.DataFrame, features: List[str],
                           """)
     return df 
 
+
+def tag_outliers_by_zscore(df: pd.DataFrame, feature: str, deviations: float=5.0, verbose: bool=True) -> pd.DataFrame:
+    """
+    identifies outliers in a specified feature of a DataFrame by distance from mean
+    -----------
+    returns: DataFrame with new boolean feature_is_outlier column
+    """
+    df=df.copy()
+    outlier_col = f"{feature}_is_outlier"
+    population = df.shape[0]
+    if 'target_mask' in df.columns:
+        df_train = df[df['target_mask']]
+        df_test = df[~df['target_mask']]
+        m = df_train[feature].mean()
+        s = df_train[feature].std(ddof=0)
+    else:
+        m = df[feature].mean()
+        s = df[feature].std(ddof=0)
+    if pd.isna(s) or s == 0:
+        print("No Outliers, deviation is 0 or undefined")
+        df[outlier_col] = False
+        return df
+    z = ((df[feature] - m) / s).abs()
+    print("=" * 69)
+    print(f"{population} samples with mean: {m:.4f} std: {s:.4f}")
+
+    if verbose:
+        for i in range(1, 7):
+            count = z.gte(i).sum()
+            print(f"  - {count:,} ({100*(count/population):.2f}%) samples beyond {i} standard deviations from mean")
+    
+    df[outlier_col] = z >= deviations
+    print("=" * 69)
+    print(f"{df[outlier_col].sum()} outliers identified beyond {deviations} standard deviations from {feature} mean")
+    if 'target_mask' in df.columns:
+        train_outliers = df.loc[df['target_mask'], outlier_col].sum()
+        test_outliers = df.loc[~df['target_mask'], outlier_col].sum()
+        print(f"{train_outliers} outliers in training data / {test_outliers} outliers in testing data")
+    return df
+
+def tag_outliers_by_neighbors(df:pd.DataFrame, 
+                                features: list,
+                                n_neighbors:int=5,
+                                name:str="local")-> pd.DataFrame:
+    """
+    Uses skl.neighbors model to identify outliers across given features
+    -----------
+    returns df with new feature identifying outliers
+    """
+    df=df.copy()
+    
+    outlier_col = f"{name}_is_outlier"
+    lof = skl.neighbors.LocalOutlierFactor(n_neighbors=n_neighbors, contamination='auto')
+    df[outlier_col] = (
+       lof.fit_predict(df[features]) == -1
+    )
+    outlier_count = df[outlier_col].sum()
+    print("=" * 69)
+    print(f"\n{outlier_count} ({100 * outlier_count / df.shape[0] :.2f}%) samples identified as outliers")
+    if 'target_mask' in df.columns:
+        train_outliers = df.loc[df['target_mask'], outlier_col].sum()
+        test_outliers = df.loc[~df['target_mask'], outlier_col].sum()
+        print(f"{train_outliers} outliers in training data / {test_outliers} outliers in testing data")
+
+    return df
+
+def clean_outliers(df:pd.DataFrame,
+                    feature: str,
+                    flag: str,
+                    method: str = 'drop',
+                    remove_flag: bool = True)-> pd.DataFrame:
+    """
+    clean outliers using selected method options: 'drop' 'mean' 'median' 'null'
+    -----------
+    returns df with cleaned feature column and dropped flag column
+    """
+    df=df.copy()
+
+    if method in {'mean', 'median'}:
+        if 'target_mask' in df.columns:
+            reference_mask = df['target_mask'] & ~df[flag]
+        else:
+            reference_mask = ~df[flag]
+        if not reference_mask.any():
+            raise ValueError(
+                f"No valid non-outlier reference samples available for '{feature}'"
+            )
+        if method == 'mean':
+            fill_value = df.loc[reference_mask, feature].mean()
+        else: 
+            fill_value = df.loc[reference_mask, feature].median()
+        
+        fill_mask = df[flag]
+        df.loc[fill_mask, feature] = fill_value
+        print(f"Replaced {fill_mask.sum()} outliers with {method} {feature} value")
+
+    elif method == 'drop':
+        if 'target_mask' in df.columns:
+            drop_mask = df[flag] & df['target_mask']
+        else:
+            drop_mask = df[flag]
+        df = df.loc[~drop_mask].copy()
+        print(f"Removed {drop_mask.sum()} outliers")
+
+    elif method == 'null':
+        df.loc[df[flag], feature] = np.nan
+        print(f"Replaced {df[flag].sum()} outliers with NaN")
+
+    else:
+        raise ValueError("Unsupported method. Set method to drop, null, mean or median")
+
+    if remove_flag:
+        df.drop(columns=[flag], inplace=True)
+    return df
+
+
 def get_outliers(df: pd.DataFrame, target: str, deviations: int=5, verbose: bool=True) -> pd.DataFrame:
     """
     identifies outliers in a specified feature of a DataFrame
@@ -1286,33 +1402,8 @@ def get_outliers(df: pd.DataFrame, target: str, deviations: int=5, verbose: bool
         print(df_outlier.head().T)
     return df_outlier
 
-def tag_outliers_by_neighbors(df:pd.DataFrame, 
-                                features: list,
-                                n_neighbors:int=5,
-                                drop: bool=False,
-                                name:str="lof",
-                                contamination:str='auto')-> pd.DataFrame:
-    """
-    Uses skl.neighbors model to identify outliers across given features
-    returns df with new feature identifying outliers
-    """
-    outliermodel = skl.neighbors.LocalOutlierFactor(n_neighbors=n_neighbors, contamination=contamination)
-    df[f'outlier_{name}'] = outliermodel.fit_predict(df[features])
-    df[f'outlier_{name}'] = df[f'outlier_{name}'].astype('category')
-    outlier_count = df.query(f'outlier_{name} == -1').shape[0]
-    print("=" * 69)
-    print(f"\n{outlier_count} ({100 * outlier_count / df.shape[0] :.2f}%) samples identified as outliers")
-    if outlier_count == 0:
-        df.drop(f'outlier_{name}', inplace=True, axis=1)
-    if drop is True:
-        #only drop outliers from training data - can't drop test data!!!
-        if 'target_mask' in df.columns:
-            drop_mask = df[(df[f'outlier_{name}'] == -1) & (df.target_mask.eq(True))]
-            df.drop(drop_mask.index, inplace=True)
-            df.drop(f'outlier_{name}', inplace=True, axis=1)
-            print(f"Removed {drop_mask.shape[0]} outliers from training DataFrame.")
-        else: print("Unable to separate training data and drop outliers")
-    return df
+
+
 
 def check_all_features_scaled(df: pd.DataFrame, targets:list)-> None:
     obj_features = [f for f in df.columns if f not in targets and
