@@ -1095,14 +1095,14 @@ def _get_mean_std(df, feature, target):
     df[f'{target}_by_{feature}_std'] = df[f'{target}_by_{feature}_std'].fillna(2*std)
     return df
 
-def check_categoricals(df: pd.DataFrame, features: list, pct_diff: float=0.1, verbose: bool=True)-> None:
+def check_categorical_consistency(df: pd.DataFrame, features: list, pct_diff: float=1, verbose: bool=True)-> None:
     """
     checks that categorical features have consistent unique values and 
     similar distributions between training and testing data
     -----------
     for each feature, checks that unique values in training and testing data are the same
     prints any unique values that appear in one set but not the other as potential noise
-    checks that the percentage of each unique value in training and testing is within pct_diff threshold 
+    checks that the percentage of each unique value in training and testing is within pct_diff threshold (default 1%)
     prints any that exceed the threshold as potential consistency issues
     -----------
     requires: pandas
@@ -1113,33 +1113,46 @@ def check_categoricals(df: pd.DataFrame, features: list, pct_diff: float=0.1, ve
     else:
         print("Unable to Separate training and test data")
         return
+    if df_train.empty or df_test.empty:
+        print("Training or testing partition is empty.")
+        return
     
     def _print_consistency(feature, feature_values):
         dict_index = {}
+        train_dist = (
+            df_train[feature]
+            .value_counts(normalize=True)
+            .mul(100)
+            )
+
+        test_dist = (
+            df_test[feature]
+            .value_counts(normalize=True)
+            .mul(100)
+            )
+
         for v in feature_values:
-            try:
-                train_pct = 100*df_train.groupby(feature)[feature].count()[v] / df_train.shape[0]
-            except:
-                train_pct = 0
-            try:
-                test_pct = 100*df_test.groupby(feature)[feature].count()[v] / df_test.shape[0]
-            except:
-                test_pct = 0
-            delta = abs(train_pct - test_pct)
-            dict_index[v] = {'Train': train_pct, 'Test': test_pct, 'Difference': delta}
+            train_pct = train_dist.get(v, 0)
+            test_pct = test_dist.get(v, 0)
+            dict_index[v] = {'Train': train_pct, 'Test': test_pct, 'Difference': abs(train_pct - test_pct)}
         df_plot = pd.DataFrame.from_dict(dict_index, orient="index") 
-        if df_plot[df_plot.Difference.ge(pct_diff)].shape[0] == 0:
+        
+        if pd.api.types.is_categorical_dtype(df[feature]): dtype=df[feature].cat.categories.dtype
+        else: dtype = df[feature].dtype
+
+        failed = df_plot[df_plot.Difference.ge(pct_diff)]
+        if failed.empty:
             if verbose:
-                print(f"✔️ {feature}. \n  {pct_diff}% consistent: Passed. | Values: {df_train[feature].nunique()} | Type:  {df[feature].dtype}")
+                print(f"✔️ {feature}. \n  {pct_diff}% consistent: Passed. | Values: {df_train[feature].nunique()} | Type:  {dtype}")
         else:
-            print(f"❌ {feature}. \n  {pct_diff}% consistent: Failed. | Values: {df_train[feature].nunique()} | Type:  {df[feature].dtype}")
-            print(df_plot[df_plot.Difference.ge(pct_diff)])
-   
+            print(f"❌ {feature}. \n  {pct_diff}% consistent: Failed. | Values: {df_train[feature].nunique()} | Type:  {dtype}")
+            print(failed)
+
     for feature in tqdm(features):
-        train_v = df_train[feature].unique()
-        test_v = df_test[feature].unique()
-        train_only = [f for f in train_v if f not in test_v]
-        test_only = [f for f in test_v if f not in train_v]
+        train_v = set(df_train[feature].dropna().unique())
+        test_v = set(df_test[feature].dropna().unique())
+        train_only = sorted(train_v - test_v)
+        test_only = sorted(test_v - train_v)
         if train_only == [] and test_only == []:
             if len(train_v) >= 2:
                 _print_consistency(feature, train_v)
@@ -1155,8 +1168,12 @@ def check_categoricals(df: pd.DataFrame, features: list, pct_diff: float=0.1, ve
             all_v = list(set(train_v) | set(test_v))
             _print_consistency(feature, all_v)
 
-    if verbose:
+    if verbose and len(features) <= 12:
         plot_countplots(df, features)
+    return
+
+def check_integer_consistency(df: pd.DataFrame, features: list, pct_diff: float=0.1, verbose: bool=True)-> None:
+    check_categorical_consistency(df, features, pct_diff, verbose)
     return
 
 def denoise_categoricals(df: pd.DataFrame, features: List[str], 
@@ -3420,6 +3437,11 @@ def train_and_score_multiclass_model(X_train: pd.DataFrame, X_val:pd.DataFrame,
     print("This function is decremented. Please use train_and_score_model with appropriate task parameter instead.")
     return train_and_score_model(X_train, X_val, y_train, y_val,
                           model, task="classification_top3", verbose=verbose)
+
+def check_categoricals(df: pd.DataFrame, features: list, pct_diff: float=0.1, verbose: bool=True)-> None:
+    print("This function is decremented. Please use check_categorical_consistency instead.")
+    check_categorical_consistency(df, features, pct_diff, verbose)
+    return
 
 """
 
