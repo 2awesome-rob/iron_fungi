@@ -1130,9 +1130,9 @@ def check_categoricals(df: pd.DataFrame, features: list, pct_diff: float=0.1, ve
         df_plot = pd.DataFrame.from_dict(dict_index, orient="index") 
         if df_plot[df_plot.Difference.ge(pct_diff)].shape[0] == 0:
             if verbose:
-                print(f"✔️ {feature}. \n  {pct_diff}% consistent: Passed. | Values: {df_train[feature].nunique()} | Type:  {df[feature].cat.categories.dtype}")
+                print(f"✔️ {feature}. \n  {pct_diff}% consistent: Passed. | Values: {df_train[feature].nunique()} | Type:  {df[feature].dtype}")
         else:
-            print(f"❌ {feature}. \n  {pct_diff}% consistent: Failed. | Values: {df_train[feature].nunique()} | Type:  {df[feature].cat.categories.dtype}")
+            print(f"❌ {feature}. \n  {pct_diff}% consistent: Failed. | Values: {df_train[feature].nunique()} | Type:  {df[feature].dtype}")
             print(df_plot[df_plot.Difference.ge(pct_diff)])
    
     for feature in tqdm(features):
