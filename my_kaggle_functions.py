@@ -1280,7 +1280,7 @@ def tag_outliers_by_zscore(df: pd.DataFrame, feature: str, deviations: float=5.0
 
     if verbose:
         for i in range(1, 7):
-            count = z.gte(i).sum()
+            count = (z >= i).sum()
             print(f"  - {count:,} ({100*(count/population):.2f}%) samples beyond {i} standard deviations from mean")
     
     df[outlier_col] = z >= deviations
